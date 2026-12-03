@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { registerUser } from "@/lib/mock-store";
-import { SESSION_COOKIE_NAME } from "@/lib/session";
+import { setSessionCookies } from "@/lib/session";
 import type { UserRole } from "@/types";
 
 export async function POST(request: Request) {
@@ -48,12 +48,7 @@ export async function POST(request: Request) {
     }
 
     const response = NextResponse.json({ user: result.user }, { status: 201 });
-    response.cookies.set(SESSION_COOKIE_NAME, result.user.id, {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24 * 7,
-    });
+    setSessionCookies(response, result.user);
     return response;
   } catch {
     return NextResponse.json(

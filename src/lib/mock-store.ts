@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type {
   FamilyContact,
@@ -26,7 +27,7 @@ interface StoredUser extends UserAccount {
   password: string;
 }
 
-interface OtpChallenge {
+export interface OtpChallenge {
   id: string;
   userId: string;
   identifier: string;
@@ -45,8 +46,14 @@ interface RoadGuardStore {
   diagnosesCount: number;
 }
 
-const STORE_FILE = path.join(process.cwd(), ".roadguard-data.json");
-const OTP_FILE = path.join(process.cwd(), ".roadguard-otps.json");
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL ||
+    process.env.NETLIFY ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+const DATA_DIR = IS_SERVERLESS ? os.tmpdir() : process.cwd();
+const STORE_FILE = path.join(DATA_DIR, ".roadguard-data.json");
+const OTP_FILE = path.join(DATA_DIR, ".roadguard-otps.json");
 
 const globalForStore = globalThis as unknown as {
   __roadguardStore?: RoadGuardStore;
@@ -276,7 +283,12 @@ export function createOtpChallenge(
   identifier: string,
   purpose: "login" | "reset",
   _role?: UserRole
-): { code?: string; maskedTarget?: string; error?: string } {
+): {
+  code?: string;
+  maskedTarget?: string;
+  challenge?: OtpChallenge;
+  error?: string;
+} {
   const user = findUserByIdentifier(identifier);
   if (!user) {
     return {
@@ -291,29 +303,32 @@ export function createOtpChallenge(
 
   const code = Math.floor(100000 + Math.random() * 900000).toString();
   const now = Date.now();
-  const existing = loadOtps().filter(
-    (c) => !(c.userId === user.id && c.purpose === purpose) && c.expiresAt > now
-  );
-  existing.push({
+  const challenge: OtpChallenge = {
     id: `otp_${now.toString(36)}`,
     userId: user.id,
     identifier: identifier.trim().toLowerCase(),
     purpose,
     code,
     expiresAt: now + 5 * 60 * 1000,
-  });
+  };
+  const existing = loadOtps().filter(
+    (c) => !(c.userId === user.id && c.purpose === purpose) && c.expiresAt > now
+  );
+  existing.push(challenge);
   saveOtps(existing);
 
   return {
     code,
     maskedTarget: identifier.includes("@") ? user.email : user.phone,
+    challenge,
   };
 }
 
 export function verifyOtpLogin(
   identifier: string,
   code: string,
-  _role?: UserRole
+  _role?: UserRole,
+  cookieChallenge?: OtpChallenge | null
 ): { user?: UserAccount; error?: string } {
   const user = findUserByIdentifier(identifier);
   if (!user) {
@@ -336,11 +351,22 @@ export function verifyOtpLogin(
       c.expiresAt > now
   );
 
-  if (!match) {
+  const cookieMatch =
+    cookieChallenge &&
+    cookieChallenge.userId === user.id &&
+    cookieChallenge.purpose === "login" &&
+    cookieChallenge.code === normalizedCode &&
+    cookieChallenge.expiresAt > now
+      ? cookieChallenge
+      : null;
+
+  if (!match && !cookieMatch) {
     return { error: "Invalid or expired OTP code." };
   }
 
-  saveOtps(otps.filter((c) => c.id !== match.id));
+  if (match) {
+    saveOtps(otps.filter((c) => c.id !== match.id));
+  }
   return { user: sanitizeUser(user) };
 }
 
@@ -348,7 +374,8 @@ export function resetPasswordWithOtp(
   identifier: string,
   code: string,
   newPassword: string,
-  _role?: UserRole
+  _role?: UserRole,
+  cookieChallenge?: OtpChallenge | null
 ): { user?: UserAccount; error?: string } {
   const store = getStore();
   const user = findUserByIdentifier(identifier);
@@ -367,12 +394,23 @@ export function resetPasswordWithOtp(
       c.expiresAt > now
   );
 
-  if (!match) {
+  const cookieMatch =
+    cookieChallenge &&
+    cookieChallenge.userId === user.id &&
+    cookieChallenge.purpose === "reset" &&
+    cookieChallenge.code === normalizedCode &&
+    cookieChallenge.expiresAt > now
+      ? cookieChallenge
+      : null;
+
+  if (!match && !cookieMatch) {
     return { error: "Invalid or expired reset OTP code." };
   }
 
   user.password = newPassword;
-  saveOtps(otps.filter((c) => c.id !== match.id));
+  if (match) {
+    saveOtps(otps.filter((c) => c.id !== match.id));
+  }
   saveStore(store);
   return { user: sanitizeUser(user) };
 }

@@ -1,5 +1,7 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { resetPasswordWithOtp } from "@/lib/mock-store";
+import { resetPasswordWithOtp, type OtpChallenge } from "@/lib/mock-store";
+import { OTP_COOKIE_NAME, verifyPayload } from "@/lib/session";
 import type { UserRole } from "@/types";
 
 export async function POST(request: Request) {
@@ -25,11 +27,17 @@ export async function POST(request: Request) {
       );
     }
 
+    const cookieStore = await cookies();
+    const cookieChallenge = verifyPayload<OtpChallenge>(
+      cookieStore.get(OTP_COOKIE_NAME)?.value
+    );
+
     const result = resetPasswordWithOtp(
       body.identifier,
       body.code,
       body.newPassword,
-      body.role
+      body.role,
+      cookieChallenge
     );
     if (result.error || !result.user) {
       return NextResponse.json(
@@ -38,7 +46,14 @@ export async function POST(request: Request) {
       );
     }
 
-    return NextResponse.json({ ok: true, user: result.user });
+    const response = NextResponse.json({ ok: true, user: result.user });
+    response.cookies.set(OTP_COOKIE_NAME, "", {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 0,
+    });
+    return response;
   } catch {
     return NextResponse.json(
       { error: "Invalid request payload." },

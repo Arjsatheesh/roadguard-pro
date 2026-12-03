@@ -48,7 +48,7 @@ export function HowItWorks() {
           {/* Connecting line (desktop) */}
           <div className="hidden lg:block absolute top-12 left-[12%] right-[12%] h-0.5 bg-gradient-to-r from-accent/20 via-accent/40 to-accent/20" />
 
-          {steps.map((item, index) => (
+          {steps.map((item) => (
             <div key={item.step} className="relative flex flex-col items-center text-center">
               <div className="relative z-10 mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-accent text-white shadow-lg shadow-accent/25">
                 <item.icon className="h-7 w-7" strokeWidth={2} />
